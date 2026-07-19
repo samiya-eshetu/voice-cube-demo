@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Voice Controlled 3D Cube — KAUST VSRP Demo</title>
+    <style>
+      :root {
+        --bg: #0b1220;
+        --panel: #121b2e;
+        --panel-border: #223151;
+        --cyan: #4cc9f0;
+        --amber: #ffb454;
+        --text: #e6edf5;
+        --muted: #7c8aa5;
+      }
+
+      * { box-sizing: border-box; }
+
+      html, body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: 'Inter', system-ui, sans-serif;
+      }
+
+      canvas { display: block; }
+
+      #ui {
+        position: absolute;
+        top: 20px;
+        left: 20px;
+        width: 300px;
+        background: var(--panel);
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+        padding: 18px 20px;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      }
+
+      .eyebrow {
+        font-family: 'JetBrains Mono', 'Courier New', monospace;
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        color: var(--cyan);
+        text-transform: uppercase;
+        margin: 0 0 4px;
+      }
+
+      h1 {
+        font-size: 17px;
+        margin: 0 0 14px;
+        font-weight: 600;
+      }
+
+      #listenBtn {
+        width: 100%;
+        background: var(--cyan);
+        color: #04121c;
+        border: none;
+        padding: 11px 15px;
+        border-radius: 6px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: transform 0.12s ease, background 0.2s ease;
+      }
+      #listenBtn:hover { background: #6ad4f5; }
+      #listenBtn:active { transform: scale(0.98); }
+      #listenBtn:disabled {
+        background: var(--panel-border);
+        color: var(--muted);
+        cursor: not-allowed;
+      }
+      #listenBtn.recording {
+        background: var(--amber);
+        color: #2a1a00;
+      }
+
+      /* Waveform indicator, animates only while listening */
+      #waveform {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        height: 22px;
+        margin-top: 12px;
+      }
+      #waveform span {
+        width: 3px;
+        height: 6px;
+        background: var(--muted);
+        border-radius: 2px;
+        transition: background 0.2s ease;
+      }
+      #waveform.active span {
+        background: var(--amber);
+        animation: bounce 0.9s ease-in-out infinite;
+      }
+      #waveform.active span:nth-child(1) { animation-delay: 0s; }
+      #waveform.active span:nth-child(2) { animation-delay: 0.1s; }
+      #waveform.active span:nth-child(3) { animation-delay: 0.2s; }
+      #waveform.active span:nth-child(4) { animation-delay: 0.3s; }
+      #waveform.active span:nth-child(5) { animation-delay: 0.4s; }
+      #waveform.active span:nth-child(6) { animation-delay: 0.3s; }
+      #waveform.active span:nth-child(7) { animation-delay: 0.2s; }
+      #waveform.active span:nth-child(8) { animation-delay: 0.1s; }
+      #waveform.active span:nth-child(9) { animation-delay: 0s; }
+
+      @keyframes bounce {
+        0%, 100% { height: 6px; }
+        50% { height: 20px; }
+      }
+
+      #commands {
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--panel-border);
+        font-size: 12.5px;
+        color: var(--muted);
+        line-height: 1.7;
+      }
+      #commands b { color: var(--text); font-weight: 600; }
+
+      #log {
+        margin-top: 12px;
+        font-family: 'JetBrains Mono', 'Courier New', monospace;
+        font-size: 11.5px;
+        color: var(--muted);
+        background: #0a1120;
+        border: 1px solid var(--panel-border);
+        border-radius: 6px;
+        padding: 8px 10px;
+        height: 60px;
+        overflow-y: auto;
+      }
+      #log .entry { margin: 0 0 3px; }
+      #log .entry.heard { color: var(--cyan); }
+      #log .entry.error { color: #ff6b6b; }
+    </style>
+  </head>
+  <body>
+    <div id="ui">
+      <p class="eyebrow">KAUST · VSRP Demo</p>
+      <h1>Voice Controlled Cube</h1>
+      <button id="listenBtn">🎙 Click to Speak</button>
+      <div id="waveform">
+        <span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span>
+      </div>
+      <div id="commands">
+        Try: <b>spin</b> / <b>stop</b> / <b>faster</b> / <b>slower</b> ·
+        <b>red</b> / <b>blue</b> / <b>green</b> / <b>rainbow</b> ·
+        <b>grow</b> / <b>shrink</b> / <b>reset</b>
+      </div>
+      <div id="log"></div>
+    </div>
+
+    <!-- Three.js via CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+      // ---------- 1. SCENE SETUP ----------
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(
+        75,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        1000
+      );
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      document.body.appendChild(renderer.domElement);
+
+      // Subtle lighting so the cube isn't flat (using standard material this time)
+      const ambient = new THREE.AmbientLight(0xffffff, 0.5);
+      scene.add(ambient);
+      const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      dirLight.position.set(3, 4, 5);
+      scene.add(dirLight);
+
+      const geometry = new THREE.BoxGeometry(1, 1, 1);
+      const material = new THREE.MeshStandardMaterial({ color: 0x4cc9f0 });
+      const cube = new THREE.Mesh(geometry, material);
+      scene.add(cube);
+      camera.position.z = 5;
+
+      // State
+      const state = {
+        spinning: false,
+        speed: 0.02,
+        scale: 1,
+        rainbow: false,
+      };
+      const baseScale = 1;
+      const minScale = 0.3;
+      const maxScale = 3;
+
+      function resetCube() {
+        state.spinning = false;
+        state.speed = 0.02;
+        state.scale = baseScale;
+        state.rainbow = false;
+        cube.rotation.set(0, 0, 0);
+        cube.scale.set(1, 1, 1);
+        material.color.setHex(0x4cc9f0);
+      }
+
+      // Animation loop
+      let hue = 0;
+      function animate() {
+        requestAnimationFrame(animate);
+        if (state.spinning) {
+          cube.rotation.x += state.speed;
+          cube.rotation.y += state.speed;
+        }
+        if (state.rainbow) {
+          hue = (hue + 0.4) % 360;
+          material.color.setHSL(hue / 360, 0.9, 0.6);
+        }
+        renderer.render(scene, camera);
+      }
+      animate();
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // ---------- 2. VOICE RECOGNITION ----------
+      const listenBtn = document.getElementById('listenBtn');
+      const waveform = document.getElementById('waveform');
+      const logEl = document.getElementById('log');
+
+      function log(text, cls) {
+        const line = document.createElement('p');
+        line.className = 'entry' + (cls ? ' ' + cls : '');
+        const time = new Date().toLocaleTimeString([], { hour12: false });
+        line.textContent = `[${time}] ${text}`;
+        logEl.appendChild(line);
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      const SpeechRecognition =
+        window.SpeechRecognition || window.webkitSpeechRecognition;
+
+      if (!SpeechRecognition) {
+        listenBtn.disabled = true;
+        listenBtn.textContent = 'Speech API unsupported';
+        log('Web Speech API not supported. Try Chrome or Edge.', 'error');
+      } else {
+        const recognition = new SpeechRecognition();
+        recognition.continuous = false;
+        recognition.interimResults = false;
+        recognition.lang = 'en-US';
+
+        let isListening = false;
+
+        listenBtn.addEventListener('click', () => {
+          if (isListening) return;
+          try {
+            recognition.start();
+          } catch (err) {
+            log('Could not start recognition: ' + err.message, 'error');
+          }
+        });
+
+        recognition.onstart = () => {
+          isListening = true;
+          listenBtn.classList.add('recording');
+          listenBtn.textContent = '● Listening…';
+          waveform.classList.add('active');
+        };
+
+        recognition.onresult = (event) => {
+          const command = event.results[0][0].transcript.toLowerCase();
+          log(`Heard: "${command}"`, 'heard');
+          applyCommand(command);
+        };
+
+        recognition.onerror = (event) => {
+          log(`Error: ${event.error}`, 'error');
+        };
+
+        recognition.onend = () => {
+          isListening = false;
+          listenBtn.classList.remove('recording');
+          listenBtn.textContent = '🎙 Click to Speak';
+          waveform.classList.remove('active');
+        };
+
+        function applyCommand(command) {
+          if (command.includes('rainbow')) {
+            state.rainbow = true;
+          } else if (command.includes('red')) {
+            state.rainbow = false;
+            material.color.setHex(0xff4d4d);
+          } else if (command.includes('blue')) {
+            state.rainbow = false;
+            material.color.setHex(0x4cc9f0);
+          } else if (command.includes('green')) {
+            state.rainbow = false;
+            material.color.setHex(0x4dff88);
+          }
+
+          if (command.includes('faster')) {
+            state.spinning = true;
+            state.speed = Math.min(state.speed + 0.02, 0.3);
+          } else if (command.includes('slower')) {
+            state.speed = Math.max(state.speed - 0.02, 0.005);
+          } else if (command.includes('stop')) {
+            state.spinning = false;
+          } else if (command.includes('spin')) {
+            state.spinning = true;
+          }
+
+          if (command.includes('grow')) {
+            state.scale = Math.min(state.scale + 0.4, maxScale);
+            cube.scale.setScalar(state.scale);
+          } else if (command.includes('shrink')) {
+            state.scale = Math.max(state.scale - 0.4, minScale);
+            cube.scale.setScalar(state.scale);
+          }
+
+          if (command.includes('reset')) {
+            resetCube();
+          }
+        }
+      }
+    </script>
+  </body>
+</html>
